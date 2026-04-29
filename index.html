@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>MMRviz — Speaker Layout</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { overflow: hidden; background: #f0f0f0; font-family: monospace; }
+    canvas { display: block; }
+
+    /* ── HUD ── */
+    #hud {
+      position: fixed;
+      bottom: 20px;
+      left: 20px;
+      background: rgba(0,0,0,0.78);
+      color: #fff;
+      padding: 12px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      display: none;
+      pointer-events: none;
+      min-width: 220px;
+      line-height: 1.7;
+    }
+    #hud .spk-title { font-size: 15px; font-weight: bold; margin-bottom: 4px; }
+    #hud .layer-badge {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: bold;
+      margin-top: 2px;
+    }
+
+    /* ── Title + hint ── */
+    #title {
+      position: fixed;
+      top: 16px; left: 16px;
+      color: #333;
+      font-size: 14px;
+      font-weight: bold;
+      pointer-events: none;
+    }
+    #hint {
+      position: fixed;
+      bottom: 20px; right: 16px;
+      color: #888;
+      font-size: 11px;
+      pointer-events: none;
+      line-height: 1.6;
+      text-align: right;
+    }
+
+    /* ── Sidebar ── */
+    #sidebar {
+      position: fixed;
+      top: 0; right: 0;
+      width: 230px; height: 100%;
+      background: rgba(18,18,18,0.90);
+      color: #eee;
+      z-index: 10;
+      transition: transform 0.28s cubic-bezier(.4,0,.2,1);
+      display: flex;
+      flex-direction: column;
+      backdrop-filter: blur(4px);
+    }
+    #sidebar.collapsed { transform: translateX(230px); }
+
+    #sidebar-toggle {
+      position: absolute;
+      top: 50%; left: -30px;
+      transform: translateY(-50%);
+      width: 30px; height: 60px;
+      background: rgba(18,18,18,0.90);
+      border: none; color: #ccc;
+      cursor: pointer; font-size: 13px;
+      border-radius: 7px 0 0 7px;
+      display: flex; align-items: center; justify-content: center;
+      backdrop-filter: blur(4px);
+      transition: color 0.15s;
+    }
+    #sidebar-toggle:hover { color: #fff; }
+
+    #sidebar-content {
+      padding: 18px 16px;
+      overflow-y: auto;
+      flex: 1;
+    }
+
+    .panel-section { margin-bottom: 22px; }
+
+    .panel-title {
+      font-size: 10px;
+      font-weight: bold;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #888;
+      margin-bottom: 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #333;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* ── Layer toggles ── */
+    .layer-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 5px 0;
+      cursor: pointer;
+      border-radius: 5px;
+      transition: background 0.1s;
+    }
+    .layer-row:hover { background: rgba(255,255,255,0.05); }
+    .layer-row input[type="checkbox"] {
+      appearance: none;
+      width: 16px; height: 16px;
+      border: 2px solid #555;
+      border-radius: 3px;
+      cursor: pointer;
+      flex-shrink: 0;
+      position: relative;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .layer-row input[type="checkbox"]:checked { border-color: transparent; }
+    .layer-row input[type="checkbox"]:checked::after {
+      content: '✓';
+      position: absolute;
+      top: -2px; left: 1px;
+      font-size: 12px; color: #fff; font-weight: bold;
+    }
+    .dot {
+      display: inline-block;
+      width: 11px; height: 11px;
+      border-radius: 2px; flex-shrink: 0;
+    }
+    .layer-label { line-height: 1.4; }
+    .layer-label small { color: #777; font-size: 10px; }
+
+    /* ── Config section ── */
+    #load-config-btn {
+      background: #333; border: none;
+      color: #aaa; font-family: monospace;
+      font-size: 10px; padding: 2px 7px;
+      border-radius: 4px; cursor: pointer;
+      letter-spacing: 0.05em;
+      transition: background 0.15s, color 0.15s;
+    }
+    #load-config-btn:hover { background: #444; color: #fff; }
+
+    #config-list { display: flex; flex-direction: column; gap: 4px; }
+
+    .config-item {
+      display: flex; align-items: center;
+      gap: 8px; padding: 6px 8px;
+      border-radius: 5px; cursor: pointer;
+      font-size: 12px; color: #bbb;
+      border: 1px solid transparent;
+      transition: background 0.12s, border-color 0.12s, color 0.12s;
+      user-select: none;
+    }
+    .config-item:hover { background: rgba(255,255,255,0.07); color: #fff; }
+    .config-item.active {
+      background: rgba(255,255,255,0.1);
+      border-color: #555;
+      color: #fff;
+    }
+    .config-item .config-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .config-item .config-count { color: #555; font-size: 10px; flex-shrink: 0; }
+    .config-item.active .config-count { color: #888; }
+
+    #no-configs {
+      font-size: 11px; color: #555;
+      line-height: 1.5; padding: 2px 0;
+    }
+
+/* ── Custom groups ── */
+    #custom-groups-section { display: none; }
+    .group-row {
+      display: flex; align-items: center;
+      gap: 9px; padding: 5px 0; font-size: 12px;
+    }
+    .group-swatch { width: 11px; height: 11px; border-radius: 2px; flex-shrink: 0; }
+  </style>
+
+  <script>window.MMR_CONFIGS = [];</script>
+  <script src="./configs.js"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+
+<div id="title">MMR — Immersive Speaker Layout (62 ch)</div>
+
+<!-- ── Collapsible sidebar ── -->
+<div id="sidebar">
+  <button id="sidebar-toggle" title="Toggle panel">▶</button>
+
+  <div id="sidebar-content">
+
+    <!-- Layer visibility -->
+    <div class="panel-section">
+      <div class="panel-title">Layers</div>
+      <label class="layer-row">
+        <input type="checkbox" class="layer-toggle" data-layer="0" checked style="background:#1565C0">
+        <span class="dot" style="background:#1565C0"></span>
+        <span class="layer-label">Ground ring<br><small>ch 1–30 · 2.4 m</small></span>
+      </label>
+      <label class="layer-row">
+        <input type="checkbox" class="layer-toggle" data-layer="1" checked style="background:#42A5F5">
+        <span class="dot" style="background:#42A5F5"></span>
+        <span class="layer-label">Mid ring<br><small>ch 31–42 · 8.3 m</small></span>
+      </label>
+      <label class="layer-row">
+        <input type="checkbox" class="layer-toggle" data-layer="2" checked style="background:#B3E5FC">
+        <span class="dot" style="background:#B3E5FC"></span>
+        <span class="layer-label">Top cluster<br><small>ch 43–62 · 12.1 m</small></span>
+      </label>
+    </div>
+
+    <!-- Piece configs -->
+    <div class="panel-section">
+      <div class="panel-title">
+        <span>Piece Configs</span>
+        <button id="load-config-btn">open folder</button>
+      </div>
+      <div id="config-list">
+        <div id="no-configs">No configs loaded.<br>Point to your config/ folder.</div>
+      </div>
+      <input type="file" id="config-folder-input" webkitdirectory style="display:none">
+    </div>
+
+
+    <!-- Custom groups — auto-shows if CUSTOM_GROUPS is populated -->
+    <div class="panel-section" id="custom-groups-section">
+      <div class="panel-title">Custom Groups</div>
+      <div id="custom-groups-list"></div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ── Speaker info HUD ── -->
+<div id="hud">
+  <div class="spk-title" id="hud-title"></div>
+  <div id="hud-body"></div>
+</div>
+
+<div id="hint">
+  Left drag: orbit &nbsp;·&nbsp; Right drag: pan<br>
+  Scroll: zoom &nbsp;·&nbsp; Click cube: info
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ── Speaker data ──────────────────────────────────────────────────────────────
+// [id, fileX, fileY, fileZ]  — Z ref = 2.4 m above floor
+const RAW = [
+  [1,-6.12,10.13,0],[2,-4.08,10.13,0],[3,-2.04,10.13,0],[4,0,10.13,0],
+  [5,2.04,10.13,0],[6,4.08,10.13,0],[7,6.12,10.13,0],[8,6.67,8.6,0],
+  [9,6.67,6.4,0],[10,6.67,4.2,0],[11,6.67,2.1,0],[12,6.67,0,0],
+  [13,6.67,-2.1,0],[14,6.67,-4.2,0],[15,6.67,-6.4,0],[16,6.67,-8.6,0],
+  [17,5.10,-10.13,0],[18,2.55,-10.13,0],[19,0,-10.13,0],[20,-2.55,-10.13,0],
+  [21,-5.10,-10.13,0],[22,-6.67,-8.6,0],[23,-6.67,-6.4,0],[24,-6.67,-4.2,0],
+  [25,-6.67,-2.1,0],[26,-6.67,0,0],[27,-6.67,2.1,0],[28,-6.67,4.2,0],
+  [29,-6.67,6.4,0],[30,-6.67,8.6,0],
+  [31,-3,9.5,5.9],[32,3,9.5,5.9],[33,5.75,8.5,5.9],[34,5.75,2.9,5.9],
+  [35,5.75,-2.9,5.9],[36,5.75,-8.5,5.9],[37,3,-10,5.9],[38,-3,-10,5.9],
+  [39,-5.75,-8.5,5.9],[40,-5.75,-2.9,5.9],[41,-5.75,2.9,5.9],[42,-5.75,8.5,5.9],
+  [43,-4.6,7.8,9.7],[44,-1.55,7.8,9.7],[45,1.55,7.8,9.7],[46,4.6,7.8,9.7],
+  [47,-4.6,3.9,9.7],[48,-1.55,3.9,9.7],[49,1.55,3.9,9.7],[50,4.6,3.9,9.7],
+  [51,-4.6,0,9.7],[52,-1.55,0,9.7],[53,1.55,0,9.7],[54,4.6,0,9.7],
+  [55,-4.6,-3.9,9.7],[56,-1.55,-3.9,9.7],[57,1.55,-3.9,9.7],[58,4.6,-3.9,9.7],
+  [59,-4.6,-7.8,9.7],[60,-1.55,-7.8,9.7],[61,1.55,-7.8,9.7],[62,4.6,-7.8,9.7],
+];
+
+// ── Custom groups ─────────────────────────────────────────────────────────────
+// { name, color: '#rrggbb', channels: [id, ...] }
+const CUSTOM_GROUPS = [
+  // { name: 'Front arc', color: '#ff6600', channels: [1,2,3,4,5,6,7] },
+];
+
+// ── Layer metadata ────────────────────────────────────────────────────────────
+const LAYER_COLORS       = [0x1565C0, 0x42A5F5, 0xB3E5FC];
+const LAYER_NAMES        = ['Ground ring (ch 1–30)', 'Mid ring (ch 31–42)', 'Top cluster (ch 43–62)'];
+const LAYER_BADGE_COLORS = ['#1565C0', '#1976D2', '#0288D1'];
+
+function layerOf(fz) {
+  if (fz < 1) return 0;
+  if (fz < 8) return 1;
+  return 2;
+}
+function toThree(fx, fy, fz) {
+  return new THREE.Vector3(fx, fz + 2.4, -fy);
+}
+
+// ── Renderer ──────────────────────────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0xf0f0f0);
+document.body.appendChild(renderer.domElement);
+
+const scene  = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 500);
+camera.position.set(0, 10, 32);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 5, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.update();
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+dirLight.position.set(8, 15, 10);
+scene.add(dirLight);
+
+// ── Room ──────────────────────────────────────────────────────────────────────
+const ROOM_W = 16, ROOM_D = 24, ROOM_H = 13.5;
+const edgeMat = new THREE.LineBasicMaterial({ color: 0xbbbbbb });
+
+function addFace(w, h, px, py, pz, rx, ry, rz) {
+  const lines = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.PlaneGeometry(w, h)), edgeMat);
+  lines.position.set(px, py, pz);
+  lines.rotation.set(rx, ry, rz);
+  scene.add(lines);
+}
+addFace(ROOM_W, ROOM_D,  0,        0,        0,       -Math.PI/2, 0, 0);
+addFace(ROOM_W, ROOM_D,  0,        ROOM_H,   0,        Math.PI/2, 0, 0);
+addFace(ROOM_D, ROOM_H,  ROOM_W/2, ROOM_H/2, 0,        0,  Math.PI/2, 0);
+addFace(ROOM_D, ROOM_H, -ROOM_W/2, ROOM_H/2, 0,        0, -Math.PI/2, 0);
+addFace(ROOM_W, ROOM_H,  0,        ROOM_H/2, ROOM_D/2, 0,  Math.PI,   0);
+addFace(ROOM_W, ROOM_H,  0,        ROOM_H/2,-ROOM_D/2, 0,  0,         0);
+
+const screenW = 10, screenH = 4.5;
+const screenMesh = new THREE.Mesh(
+  new THREE.PlaneGeometry(screenW, screenH),
+  new THREE.MeshLambertMaterial({ color: 0xe8e8e8 })
+);
+screenMesh.position.set(0, ROOM_H / 2, -ROOM_D / 2 + 0.05);
+scene.add(screenMesh);
+const screenFrame = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.PlaneGeometry(screenW, screenH)),
+  new THREE.LineBasicMaterial({ color: 0x555555 })
+);
+screenFrame.position.copy(screenMesh.position);
+screenFrame.position.z += 0.01;
+scene.add(screenFrame);
+
+const grid = new THREE.GridHelper(Math.max(ROOM_W, ROOM_D), 24, 0xdddddd, 0xe8e8e8);
+grid.position.y = 0.001;
+scene.add(grid);
+
+// ── Speaker label canvas helper ───────────────────────────────────────────────
+const CANVAS_W = 256, CANVAS_H = 128;
+
+function makeLabel() {
+  const canvas = document.createElement('canvas');
+  canvas.width = CANVAS_W; canvas.height = CANVAS_H;
+  const ctx = canvas.getContext('2d');
+  const tex = new THREE.CanvasTexture(canvas);
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(1.0, 0.5, 1);
+  return { canvas, ctx, tex, sprite };
+}
+
+function drawLabel(lbl, text, alpha = 1) {
+  const { canvas, ctx, tex } = lbl;
+  ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = '#000';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 80px monospace';
+  ctx.fillText(text, CANVAS_W / 2, CANVAS_H / 2);
+  tex.needsUpdate = true;
+}
+
+// ── Speaker meshes — grouped by layer ────────────────────────────────────────
+const boxGeo    = new THREE.BoxGeometry(0.4, 0.4, 0.4);
+const layerMats = LAYER_COLORS.map(c => new THREE.MeshLambertMaterial({ color: c }));
+const layerGroups = [new THREE.Group(), new THREE.Group(), new THREE.Group()];
+layerGroups.forEach(g => scene.add(g));
+
+const speakerMeshes = [];
+// speakerMap: id → { mesh, lbl, layer, baseColor }
+const speakerMap = {};
+
+for (const [id, fx, fy, fz] of RAW) {
+  const layer = layerOf(fz);
+  const pos   = toThree(fx, fy, fz);
+
+  const mesh = new THREE.Mesh(boxGeo, layerMats[layer].clone());
+  mesh.position.copy(pos);
+  mesh.userData = { id, fx, fy, fz, layer };
+  layerGroups[layer].add(mesh);
+  speakerMeshes.push(mesh);
+
+  const lbl = makeLabel();
+  drawLabel(lbl, String(id));
+  lbl.sprite.position.set(pos.x, pos.y + 0.55, pos.z);
+  layerGroups[layer].add(lbl.sprite);
+
+  speakerMap[id] = { mesh, lbl, layer };
+}
+
+// ── Config state ──────────────────────────────────────────────────────────────
+let activeConfigName = null;
+
+function applyConfig(cfg) {
+  // cfg: { name, speakers: { "id": audioChannel, ... } }
+  const active = new Set(Object.keys(cfg.speakers).map(Number));
+  for (const [id, { mesh, lbl, layer }] of Object.entries(speakerMap)) {
+    const numId = Number(id);
+    if (active.has(numId)) {
+      const chan = cfg.speakers[id];
+      mesh.material.color.setHex(LAYER_COLORS[layer]);
+      mesh.material.opacity = 1;
+      mesh.material.transparent = false;
+      mesh.material.needsUpdate = true;
+      drawLabel(lbl, `c${chan}`);
+    } else {
+      mesh.material.color.setHex(0xaaaaaa);
+      mesh.material.opacity = 0.1;
+      mesh.material.transparent = true;
+      mesh.material.needsUpdate = true;
+      drawLabel(lbl, String(numId), 0.1);
+    }
+  }
+}
+
+function clearConfig() {
+  for (const [id, { mesh, lbl, layer }] of Object.entries(speakerMap)) {
+    mesh.material.color.setHex(LAYER_COLORS[layer]);
+    mesh.material.opacity = 1;
+    mesh.material.transparent = false;
+    mesh.material.needsUpdate = true;
+    drawLabel(lbl, String(id));
+  }
+}
+
+// ── Config file loading ───────────────────────────────────────────────────────
+const loadedConfigs = {};
+
+function renderConfigList() {
+  const list = document.getElementById('config-list');
+  const names = Object.keys(loadedConfigs).sort();
+  if (names.length === 0) {
+    list.innerHTML = '<div id="no-configs">No configs loaded.<br>Point to your config/ folder.</div>';
+    return;
+  }
+  list.innerHTML = '';
+  for (const name of names) {
+    const cfg = loadedConfigs[name];
+    const count = Object.keys(cfg.speakers).length;
+    const item = document.createElement('div');
+    item.className = 'config-item' + (activeConfigName === name ? ' active' : '');
+    item.dataset.name = name;
+    item.innerHTML =
+      `<span class="config-name">${cfg.name || name}</span>` +
+      `<span class="config-count">${count} spk</span>`;
+    item.addEventListener('click', () => {
+      if (activeConfigName === name) {
+        // deselect
+        activeConfigName = null;
+        clearConfig();
+      } else {
+        activeConfigName = name;
+        applyConfig(cfg);
+      }
+      renderConfigList();
+    });
+    list.appendChild(item);
+  }
+}
+
+// Auto-load from config/index.js
+for (const cfg of (window.MMR_CONFIGS || [])) {
+  if (cfg.speakers) loadedConfigs[cfg.name] = cfg;
+}
+renderConfigList();
+
+document.getElementById('load-config-btn').addEventListener('click', () => {
+  document.getElementById('config-folder-input').click();
+});
+
+document.getElementById('config-folder-input').addEventListener('change', async e => {
+  const files = [...e.target.files].filter(f => f.name.endsWith('.json'));
+  for (const file of files) {
+    try {
+      const text = await file.text();
+      const cfg  = JSON.parse(text);
+      // normalise: speakers must be a flat { "id": channel } dict
+      if (cfg.speakers && typeof cfg.speakers === 'object') {
+        loadedConfigs[file.name] = cfg;
+      }
+    } catch { /* skip malformed files */ }
+  }
+  renderConfigList();
+  e.target.value = '';
+});
+
+// ── Layer toggles ─────────────────────────────────────────────────────────────
+document.querySelectorAll('.layer-toggle').forEach(cb => {
+  const hex = ['#1565C0','#42A5F5','#B3E5FC'][+cb.dataset.layer];
+  cb.style.background = hex;
+  cb.addEventListener('change', () => {
+    cb.style.background = cb.checked ? hex : 'transparent';
+    layerGroups[+cb.dataset.layer].visible = cb.checked;
+  });
+});
+
+
+// ── Custom groups ─────────────────────────────────────────────────────────────
+if (CUSTOM_GROUPS.length > 0) {
+  document.getElementById('custom-groups-section').style.display = 'block';
+  const list = document.getElementById('custom-groups-list');
+  for (const g of CUSTOM_GROUPS) {
+    const row = document.createElement('div');
+    row.className = 'group-row';
+    row.innerHTML =
+      `<span class="group-swatch" style="background:${g.color}"></span>` +
+      `<span>${g.name} <small style="color:#777">[${g.channels.join(',')}]</small></span>`;
+    list.appendChild(row);
+  }
+}
+
+// ── Sidebar collapse ──────────────────────────────────────────────────────────
+const sidebar   = document.getElementById('sidebar');
+const toggleBtn = document.getElementById('sidebar-toggle');
+toggleBtn.addEventListener('click', () => {
+  const collapsed = sidebar.classList.toggle('collapsed');
+  toggleBtn.textContent = collapsed ? '◀' : '▶';
+});
+
+// ── Selection visuals ─────────────────────────────────────────────────────────
+const selectionEdge = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(0.46, 0.46, 0.46)),
+  new THREE.LineBasicMaterial({ color: 0x000000 })
+);
+selectionEdge.visible = false;
+scene.add(selectionEdge);
+
+function findMirror(mesh) {
+  const { fx, fy } = mesh.userData;
+  if (Math.abs(fx) < 0.1) return null; // on axis, no distinct mirror
+  return speakerMeshes.find(m =>
+    m !== mesh &&
+    Math.abs(m.userData.fx + fx) < 0.3 &&
+    Math.abs(m.userData.fy - fy) < 0.3
+  ) || null;
+}
+
+// ── Raycasting / HUD ─────────────────────────────────────────────────────────
+const raycaster = new THREE.Raycaster();
+const mouse     = new THREE.Vector2();
+const hud       = document.getElementById('hud');
+const hudTitle  = document.getElementById('hud-title');
+const hudBody   = document.getElementById('hud-body');
+let selectedMesh = null;
+let mirrorMesh   = null;
+
+function clearSelection() {
+  if (selectedMesh) selectedMesh.material.emissive.setHex(0x000000);
+  if (mirrorMesh)   mirrorMesh.material.emissive.setHex(0x000000);
+  selectionEdge.visible = false;
+  selectedMesh = null;
+  mirrorMesh   = null;
+}
+
+function showHUD(mesh) {
+  clearSelection();
+  selectedMesh = mesh;
+  mesh.material.emissive.setHex(0xcc2200);
+  selectionEdge.position.copy(mesh.position);
+  selectionEdge.visible = true;
+
+  mirrorMesh = findMirror(mesh);
+  if (mirrorMesh) mirrorMesh.material.emissive.setHex(0xcc2200);
+
+  const { id, fx, fy, fz, layer } = mesh.userData;
+  const cfg  = activeConfigName ? loadedConfigs[activeConfigName] : null;
+  const chan  = cfg ? cfg.speakers[String(id)] : null;
+  const mirId = mirrorMesh ? ` &nbsp;<span style="color:#aaa;font-size:11px">↔ #${mirrorMesh.userData.id}</span>` : '';
+  hudTitle.innerHTML = `Speaker #${id}` + (chan != null ? `  ·  c${chan}` : '') + mirId;
+  hudBody.innerHTML =
+    `X: ${fx} m &nbsp; Y: ${fy} m &nbsp; Z: ${fz} m<br>` +
+    `<span class="layer-badge" style="background:${LAYER_BADGE_COLORS[layer]}">${LAYER_NAMES[layer]}</span>`;
+  hud.style.display = 'block';
+}
+
+function hideHUD() {
+  clearSelection();
+  hud.style.display = 'none';
+}
+
+renderer.domElement.addEventListener('click', e => {
+  mouse.x =  (e.clientX / window.innerWidth)  * 2 - 1;
+  mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObjects(speakerMeshes);
+  if (hits.length > 0) showHUD(hits[0].object);
+  else hideHUD();
+});
+
+// ── Resize ────────────────────────────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ── Loop ──────────────────────────────────────────────────────────────────────
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
